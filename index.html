@@ -54,6 +54,7 @@ textarea.code{font-family:'Nanum Gothic Coding',monospace;font-size:12px;min-hei
 details{margin-top:12px}
 summary{cursor:pointer;font-size:12px;font-weight:700;color:var(--sub)}
 footer{max-width:1180px;margin:0 auto;padding:0 24px 30px;color:var(--sub);font-size:11px;line-height:1.7}
+.progress{margin-top:8px;padding:8px 12px;background:#3a3a3a;color:#fff;font-size:12px;font-weight:700;font-variant-numeric:tabular-nums}
 .hidden{display:none!important}
 .spacer{flex:1}
 </style>
@@ -120,6 +121,7 @@ footer{max-width:1180px;margin:0 auto;padding:0 24px 30px;color:var(--sub);font-
   <h2>4. 결과 <small id="usage"></small></h2>
   <div class="body">
     <pre class="log" id="log"></pre>
+    <div class="progress hidden" id="progress"></div>
     <div id="resultBody" class="hidden" style="margin-top:14px">
       <div class="answer hidden" id="answer"></div>
       <div class="expl" id="explanation"></div>
@@ -251,6 +253,7 @@ const U = new Function(U_SRC + '\nreturn U;')();
 const WORKER_URL = URL.createObjectURL(new Blob([U_SRC + '\n' + $('worker-tail').textContent], { type: 'text/javascript' }));
 const API_URL = 'https://api.anthropic.com/v1/messages';
 const MAX_AUTO_FIX = 2;
+const MAX_OUTPUT_TOKENS = 32000;
 const EXEC_TIMEOUT_MS = 90000;
 
 const state = { files: [], conv: [], lastToolId: null, lastResult: null, lastCode: '', usage: { in: 0, out: 0 }, busy: false, activeTab: 0 };
@@ -480,7 +483,8 @@ For hierarchical statements (재무상태표, 손익계산서, 명세부), build
 - The explanation field: Korean, concise, professional tone, no emojis. State which files, sheets and columns are used and any assumptions.
 - Output headers in Korean unless the source uses other terms. Sort rows meaningfully.
 - Must finish within about 60 seconds on up to a few million cells; avoid quadratic loops over large sheets.
-- On a follow-up instruction, return the complete revised code (not a diff).`;
+- On a follow-up instruction, return the complete revised code (not a diff).
+- Keep the code compact (usually under 250 lines): no comments, no data arrays copied from the sample; derive hierarchy and mappings with rules (numbering patterns, indentation, keywords). Keep the explanation brief.`;
 
 const TOOL = {
   name: 'deliver_result',
@@ -496,45 +500,117 @@ const TOOL = {
   }
 };
 
+class TruncatedError extends Error {}
+function setProgress(t){ const el = $('progress'); el.textContent = t || ''; el.classList.toggle('hidden', !t); }
+
 async function callClaude(){
   const key = $('apiKey').value.trim();
   if (!key) throw new Error('API 키를 입력하십시오.');
   const model = getModel();
   if (!model) throw new Error('모델 ID를 입력하십시오.');
-  const res = await fetch(API_URL, {
-    method: 'POST',
-    headers: {
-      'content-type': 'application/json',
-      'x-api-key': key,
-      'anthropic-version': '2023-06-01',
-      'anthropic-dangerous-direct-browser-access': 'true'
-    },
-    body: JSON.stringify({
-      model, max_tokens: 16000, system: SYSTEM_PROMPT,
-      tools: [TOOL], tool_choice: { type: 'auto' },
-      messages: state.conv
-    })
-  });
-  let data;
-  try { data = await res.json(); } catch (e) { data = null; }
-  if (!res.ok) {
-    const msg = data && data.error ? `${data.error.type}: ${data.error.message}` : `HTTP ${res.status}`;
-    throw new Error('API 오류 - ' + msg);
-  }
-  if (data.usage) {
-    state.usage.in += (data.usage.input_tokens || 0) + (data.usage.cache_read_input_tokens || 0) + (data.usage.cache_creation_input_tokens || 0);
-    state.usage.out += data.usage.output_tokens || 0;
+  const t0 = Date.now();
+  const prog = { phase: '요청 전송 중', chars: 0, think: 0 };
+  const tick = () => {
+    const sec = Math.floor((Date.now() - t0) / 1000);
+    const parts = [`경과 ${Math.floor(sec / 60)}분 ${String(sec % 60).padStart(2, '0')}초`, prog.phase];
+    if (prog.think) parts.push(`검토 ${prog.think.toLocaleString('ko-KR')}자`);
+    if (prog.chars) parts.push(`코드 ${prog.chars.toLocaleString('ko-KR')}자 생성`);
+    setProgress(parts.join('  |  '));
+  };
+  tick();
+  const timer = setInterval(tick, 500);
+  try {
+    const res = await fetch(API_URL, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-api-key': key,
+        'anthropic-version': '2023-06-01',
+        'anthropic-dangerous-direct-browser-access': 'true'
+      },
+      body: JSON.stringify({
+        model, max_tokens: MAX_OUTPUT_TOKENS, stream: true, system: SYSTEM_PROMPT,
+        tools: [TOOL], tool_choice: { type: 'auto' },
+        messages: state.conv
+      })
+    });
+    if (!res.ok) {
+      let data = null; try { data = await res.json(); } catch (e) {}
+      const msg = data && data.error ? `${data.error.type}: ${data.error.message}` : `HTTP ${res.status}`;
+      throw new Error('API 오류 - ' + msg);
+    }
+    prog.phase = 'Claude 응답 대기 중';
+    const blocks = []; const jsonBuf = {};
+    let stopReason = null; const usage = { in: 0, out: 0 };
+    const reader = res.body.getReader(); const dec = new TextDecoder();
+    let buf = '';
+    const handle = ev => {
+      switch (ev.type) {
+        case 'message_start': {
+          const u = ev.message && ev.message.usage || {};
+          usage.in = (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0);
+          break;
+        }
+        case 'content_block_start': {
+          const b = Object.assign({}, ev.content_block);
+          if (b.type === 'tool_use') { jsonBuf[ev.index] = ''; b.input = {}; prog.phase = '처리 코드 작성 중'; }
+          if (b.type === 'text') { b.text = b.text || ''; prog.phase = '응답 작성 중'; }
+          if (b.type === 'thinking') { b.thinking = b.thinking || ''; prog.phase = '작업 검토 중'; }
+          blocks[ev.index] = b; break;
+        }
+        case 'content_block_delta': {
+          const b = blocks[ev.index], d = ev.delta || {};
+          if (!b) break;
+          if (d.type === 'input_json_delta') { jsonBuf[ev.index] += d.partial_json; prog.chars += d.partial_json.length; }
+          else if (d.type === 'text_delta') { b.text += d.text; prog.chars += d.text.length; }
+          else if (d.type === 'thinking_delta') { b.thinking += d.thinking; prog.think += d.thinking.length; }
+          else if (d.type === 'signature_delta') { b.signature = (b.signature || '') + d.signature; }
+          break;
+        }
+        case 'content_block_stop': {
+          const b = blocks[ev.index];
+          if (b && b.type === 'tool_use') { try { b.input = JSON.parse(jsonBuf[ev.index] || '{}'); } catch (e) { b._broken = true; } }
+          break;
+        }
+        case 'message_delta':
+          if (ev.delta && ev.delta.stop_reason) stopReason = ev.delta.stop_reason;
+          if (ev.usage && ev.usage.output_tokens != null) usage.out = ev.usage.output_tokens;
+          break;
+        case 'error':
+          throw new Error('API 오류 - ' + (ev.error ? `${ev.error.type}: ${ev.error.message}` : 'stream error'));
+      }
+    };
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let i;
+      while ((i = buf.indexOf('\n\n')) >= 0) {
+        const chunk = buf.slice(0, i); buf = buf.slice(i + 2);
+        const dataLine = chunk.split('\n').filter(l => l.startsWith('data:')).map(l => l.slice(5).trim()).join('');
+        if (!dataLine) continue;
+        let ev; try { ev = JSON.parse(dataLine); } catch (e) { continue; }
+        handle(ev);
+      }
+    }
+    state.usage.in += usage.in; state.usage.out += usage.out;
     $('usage').textContent = `누적 사용량: 입력 ${state.usage.in.toLocaleString('ko-KR')} / 출력 ${state.usage.out.toLocaleString('ko-KR')} 토큰`;
+    const secs = Math.round((Date.now() - t0) / 1000);
+    if (stopReason === 'max_tokens') throw new TruncatedError(`응답이 출력 한도(${MAX_OUTPUT_TOKENS.toLocaleString('ko-KR')} 토큰)를 넘어 잘렸습니다 (${secs}초 소요).`);
+    const content = blocks.filter(Boolean).map(b => { const c = Object.assign({}, b); delete c._broken; return c; });
+    if (content.some(b => b._broken) || blocks.some(b => b && b._broken)) throw new TruncatedError('처리 코드 응답이 손상되었습니다.');
+    log(`Claude 응답 수신 (${secs}초, 출력 ${usage.out.toLocaleString('ko-KR')} 토큰)`);
+    state.conv.push({ role: 'assistant', content });
+    const tu = content.find(b => b.type === 'tool_use' && b.name === 'deliver_result');
+    if (tu && tu.input && tu.input.code) { state.lastToolId = tu.id; return tu.input; }
+    state.lastToolId = null;
+    const text = content.filter(b => b.type === 'text').map(b => b.text).join('\n');
+    const parsed = parseTextReply(text);
+    if (!parsed) throw new Error('모델 응답에서 처리 코드를 찾지 못했습니다. 다시 실행하십시오.');
+    return parsed;
+  } finally {
+    clearInterval(timer); setProgress('');
   }
-  state.conv.push({ role: 'assistant', content: data.content });
-  if (data.stop_reason === 'max_tokens') throw new Error('응답이 최대 길이를 초과해 코드가 잘렸습니다. 작업을 나누어 지시하십시오.');
-  const tu = (data.content || []).find(b => b.type === 'tool_use' && b.name === 'deliver_result');
-  if (tu && tu.input && tu.input.code) { state.lastToolId = tu.id; return tu.input; }
-  state.lastToolId = null;
-  const text = (data.content || []).filter(b => b.type === 'text').map(b => b.text).join('\n');
-  const parsed = parseTextReply(text);
-  if (!parsed) throw new Error('모델 응답에서 처리 코드를 찾지 못했습니다. 다시 실행하십시오.');
-  return parsed;
 }
 
 function parseTextReply(text){
@@ -601,11 +677,21 @@ function setBusy(b){ state.busy = b; ['runBtn', 'refineBtn', 'rerunBtn', 'downlo
 async function generateAndRun(firstUserContent){
   state.conv.push({ role: 'user', content: firstUserContent });
   for (let attempt = 0; attempt <= MAX_AUTO_FIX; attempt++) {
-    log(attempt === 0 ? `Claude(${getModel()})에 처리 코드 생성 요청` : `실행 오류 수정 요청 (${attempt}/${MAX_AUTO_FIX})`);
-    const r = await callClaude();
+    log(attempt === 0 ? `Claude(${getModel()})에 처리 코드 생성 요청` : `Claude에 재요청 (${attempt}/${MAX_AUTO_FIX})`);
+    let r;
+    try { r = await callClaude(); }
+    catch (e) {
+      if (!(e instanceof TruncatedError) || attempt === MAX_AUTO_FIX) throw e;
+      log(e.message + ' 더 간결한 코드로 다시 요청합니다.');
+      const last = state.conv[state.conv.length - 1];
+      const note = 'NOTE: Your previous reply was cut off by the output length limit. Write much more compact code (target under 200 lines): no comments, no hardcoded data copied from the sample, derive structure with loops and rules, and keep the explanation short.';
+      if (typeof last.content === 'string') last.content += '\n\n' + note;
+      else last.content = last.content.concat([{ type: 'text', text: note }]);
+      continue;
+    }
     state.lastCode = r.code;
     $('codeView').value = r.code;
-    log('코드 수신, 브라우저에서 전체 데이터에 대해 실행 중');
+    log('브라우저에서 전체 데이터에 대해 실행 중');
     const ex = await execute(r.code);
     let err = ex.ok ? validateOut(ex.out) : ex.error;
     if (!err) {
