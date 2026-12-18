@@ -1,0 +1,807 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Excel AI Workbench</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Nanum+Gothic:wght@400;700;800&family=Nanum+Gothic+Coding&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
+<style>
+:root{--bg:#f2f2f2;--panel:#fff;--ink:#1a1a1a;--sub:#5f5f5f;--line:#cfcfcf;--line2:#e4e4e4;--head:#262626;--accent:#3a3a3a;--pos:#c00000;--neg:#1f4e9f}
+*{box-sizing:border-box}
+body{margin:0;font-family:'Nanum Gothic','Malgun Gothic',sans-serif;background:var(--bg);color:var(--ink);font-size:14px;line-height:1.55}
+header{background:var(--head);color:#fff;padding:16px 32px;display:flex;justify-content:space-between;align-items:baseline;border-bottom:3px solid #000}
+header h1{margin:0;font-size:18px;font-weight:800;letter-spacing:.02em}
+header span{font-size:12px;color:#b5b5b5}
+main{max-width:1180px;margin:22px auto;padding:0 24px 40px}
+section{background:var(--panel);border:1px solid var(--line);margin-bottom:14px}
+section>h2{margin:0;padding:11px 18px;font-size:13px;font-weight:800;border-bottom:1px solid var(--line);background:#f8f8f8;display:flex;justify-content:space-between;align-items:baseline}
+section>h2 small{font-weight:400;color:var(--sub);font-size:12px}
+.body{padding:16px 18px}
+.row{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.row+.row{margin-top:10px}
+label{font-size:12px;color:var(--sub);font-weight:700}
+input[type=text],input[type=password],input[type=number],select,textarea{font-family:inherit;font-size:13px;border:1px solid var(--line);padding:8px 10px;background:#fff;color:var(--ink);border-radius:0}
+input:focus,select:focus,textarea:focus{outline:1px solid var(--ink)}
+textarea{width:100%;min-height:92px;resize:vertical}
+button{font-family:inherit;font-size:13px;font-weight:700;padding:8px 18px;border:1px solid var(--accent);background:var(--accent);color:#fff;cursor:pointer;border-radius:0}
+button.sec{background:#fff;color:var(--accent)}
+button.sm{padding:3px 9px;font-size:12px}
+button:disabled{opacity:.4;cursor:not-allowed}
+.drop{border:1px dashed #8f8f8f;padding:26px;text-align:center;color:var(--sub);background:#fafafa;cursor:pointer}
+.drop.over{background:#ececec;border-color:var(--ink);color:var(--ink)}
+table.grid{border-collapse:collapse;width:100%;font-size:12px}
+table.grid th{background:#3a3a3a;color:#fff;font-weight:700;padding:6px 8px;border:1px solid #3a3a3a;text-align:center;white-space:nowrap}
+.scroll table.grid th{position:sticky;top:0}
+table.grid td{padding:5px 8px;border:1px solid var(--line2);white-space:nowrap}
+table.grid td.n{text-align:right;font-variant-numeric:tabular-nums}
+table.grid tr.tot td{background:#f0f0f0;font-weight:700;border-top:1px solid #8f8f8f}
+.pos{color:var(--pos)}.neg{color:var(--neg)}
+.muted{color:var(--sub);font-size:12px}
+.log{font-family:'Nanum Gothic Coding',monospace;font-size:12px;background:#f7f7f7;border:1px solid var(--line2);padding:10px;max-height:170px;overflow:auto;white-space:pre-wrap;margin:0}
+.tabs{display:flex;flex-wrap:wrap;margin-top:14px}
+.tabs button{background:#fff;color:var(--sub);border:1px solid var(--line);margin-right:-1px;padding:6px 14px}
+.tabs button.on{background:var(--accent);color:#fff;border-color:var(--accent)}
+.scroll{overflow:auto;max-height:460px;border:1px solid var(--line);border-top:none}
+.answer{border-left:3px solid var(--accent);padding:10px 14px;background:#f8f8f8;white-space:pre-wrap;margin:0 0 12px}
+.expl{white-space:pre-wrap;margin:0 0 12px;color:#333}
+.kv{display:grid;grid-template-columns:repeat(4,1fr);border:1px solid var(--line2);border-right:none;margin-top:12px}
+.kv div{padding:7px 10px;border-right:1px solid var(--line2)}
+.kv b{display:block;font-size:11px;color:var(--sub);font-weight:700}
+textarea.code{font-family:'Nanum Gothic Coding',monospace;font-size:12px;min-height:240px;background:#fbfbfb}
+details{margin-top:12px}
+summary{cursor:pointer;font-size:12px;font-weight:700;color:var(--sub)}
+footer{max-width:1180px;margin:0 auto;padding:0 24px 30px;color:var(--sub);font-size:11px;line-height:1.7}
+.hidden{display:none!important}
+.spacer{flex:1}
+</style>
+</head>
+<body>
+<header>
+  <h1>Excel AI Workbench</h1>
+  <span>Claude API 기반 엑셀 작업도구</span>
+</header>
+
+<main>
+<section>
+  <h2>1. API 설정 <small>키는 이 브라우저에서 Anthropic API로만 전송됩니다</small></h2>
+  <div class="body">
+    <div class="row">
+      <label for="apiKey">Anthropic API Key</label>
+      <input type="password" id="apiKey" placeholder="sk-ant-..." style="width:360px" autocomplete="off">
+      <label><input type="checkbox" id="keepKey"> 이 브라우저에 저장</label>
+      <span class="spacer"></span>
+      <label for="model">모델</label>
+      <select id="model">
+        <option value="claude-sonnet-5-5">Claude Sonnet 5.5 (기본)</option>
+        <option value="claude-opus-5-5">Claude Opus 5.5 (고난도 작업)</option>
+        <option value="claude-haiku-5-5">Claude Haiku 5.5 (저비용)</option>
+        <option value="custom">직접 입력</option>
+      </select>
+      <input type="text" id="modelCustom" class="hidden" placeholder="모델 ID" style="width:200px">
+    </div>
+    <div class="row muted" style="margin-top:8px">공용 PC에서는 저장하지 마십시오. 저장한 키는 이 브라우저의 로컬 저장소에만 남으며, 체크를 해제하면 즉시 삭제됩니다.</div>
+  </div>
+</section>
+
+<section>
+  <h2>2. 파일 업로드 <small id="fileSummary">파일 없음</small></h2>
+  <div class="body">
+    <div class="drop" id="drop">엑셀 파일을 여기에 끌어다 놓거나 클릭하여 선택하십시오 (xlsx, xlsm, xls, csv / 개수 제한 없음)</div>
+    <input type="file" id="fileInput" multiple accept=".xlsx,.xlsm,.xls,.csv" class="hidden">
+    <div id="fileTableWrap" class="hidden" style="margin-top:12px">
+      <table class="grid" id="fileTable">
+        <thead><tr><th style="width:44px">No.</th><th>파일명</th><th>시트</th><th>행 수</th><th>크기</th><th style="width:60px"></th></tr></thead>
+        <tbody></tbody>
+      </table>
+      <div class="row" style="margin-top:8px"><span class="spacer"></span><button class="sec sm" id="clearFiles">전체 삭제</button></div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>3. 작업 지시</h2>
+  <div class="body">
+    <textarea id="instruction" placeholder="예) 업로드한 펀드별 명세부를 하나로 합쳐서 펀드별 평가금액, 평가손익, 수익률을 요약 시트로 만들고, 종목별 상세는 별도 시트로 정리해줘."></textarea>
+    <div class="row" style="margin-top:10px">
+      <label for="sampleRows">시트당 샘플 행 수</label>
+      <input type="number" id="sampleRows" value="25" min="5" max="200" style="width:80px">
+      <label><input type="checkbox" id="compactSame" checked> 동일 양식 파일은 샘플 축약</label>
+      <span class="spacer"></span>
+      <span class="muted" id="briefSize"></span>
+      <button id="runBtn">실행</button>
+    </div>
+  </div>
+</section>
+
+<section id="resultSec" class="hidden">
+  <h2>4. 결과 <small id="usage"></small></h2>
+  <div class="body">
+    <pre class="log" id="log"></pre>
+    <div id="resultBody" class="hidden" style="margin-top:14px">
+      <div class="answer hidden" id="answer"></div>
+      <div class="expl" id="explanation"></div>
+      <div class="row">
+        <input type="text" id="outName" style="width:340px">
+        <button id="downloadBtn">엑셀 다운로드</button>
+        <span class="muted" id="outInfo"></span>
+      </div>
+      <div class="tabs" id="tabs"></div>
+      <div class="scroll" id="preview"></div>
+      <div class="muted" id="previewNote" style="margin-top:6px"></div>
+      <div style="margin-top:16px">
+        <label for="followUp">추가 수정 지시</label>
+        <textarea id="followUp" placeholder="예) 수익률 내림차순으로 정렬하고, 합계 행을 추가해줘." style="min-height:64px;margin-top:6px"></textarea>
+        <div class="row" style="margin-top:8px"><span class="spacer"></span><button id="refineBtn">수정 실행</button></div>
+      </div>
+      <details>
+        <summary>생성된 처리 코드 보기 / 직접 수정 후 재실행</summary>
+        <textarea class="code" id="codeView" spellcheck="false" style="margin-top:8px"></textarea>
+        <div class="row" style="margin-top:8px"><span class="spacer"></span><button class="sec" id="rerunBtn">이 코드로 재실행 (API 호출 없음)</button></div>
+      </details>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer>
+데이터 처리 방식: 업로드한 파일은 서버로 전송되지 않고 이 브라우저 안에서만 읽힙니다. Claude API에는 작업 지시와 각 시트의 구조 및 상위 샘플 행만 전송되며, Claude가 작성한 처리 코드가 브라우저 내부의 격리된 작업 영역에서 전체 데이터에 대해 실행됩니다. API 사용료는 입력한 API 키의 계정에 종량 과금됩니다.
+</footer>
+
+<!-- Helper library shared by the main page and the sandboxed worker -->
+<script type="text/plain" id="u-src">
+const U = {
+  norm(s){ return s == null ? '' : String(s).replace(/\s+/g, ' ').trim(); },
+  num(v){
+    if (v == null || v === '') return null;
+    if (typeof v === 'number') return isFinite(v) ? v : null;
+    if (typeof v === 'boolean' || v instanceof Date) return null;
+    let s = String(v).trim(), neg = false, pct = false;
+    if (/^\(.*\)$/.test(s)) { neg = true; s = s.slice(1, -1); }
+    if (/%$/.test(s)) { pct = true; s = s.slice(0, -1); }
+    s = s.replace(/[,\s원₩$]/g, '');
+    if (s === '' || s === '-') return null;
+    if (/^△/.test(s) || /^▲/.test(s)) { neg = true; s = s.slice(1); }
+    const n = Number(s);
+    if (!isFinite(n)) return null;
+    let r = neg ? -n : n;
+    return pct ? r / 100 : r;
+  },
+  date(v){
+    if (v == null || v === '') return null;
+    if (v instanceof Date) return isNaN(v) ? null : v;
+    if (typeof v === 'number') {
+      if (v > 20000 && v < 80000) return new Date(Math.round((v - 25569) * 86400000));
+      if (v >= 19000101 && v <= 21001231) v = String(v); else return null;
+    }
+    const s = String(v).trim();
+    let m = s.match(/^(\d{4})[-./년\s]+(\d{1,2})[-./월\s]+(\d{1,2})/);
+    if (!m) m = s.match(/^(\d{4})(\d{2})(\d{2})$/);
+    if (m) { const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])); return isNaN(d) ? null : d; }
+    return null;
+  },
+  ymd(d){
+    d = U.date(d); if (!d) return '';
+    return d.getUTCFullYear() + '-' + String(d.getUTCMonth() + 1).padStart(2, '0') + '-' + String(d.getUTCDate()).padStart(2, '0');
+  },
+  findHeaderRow(aoa, keywords, maxScan){
+    maxScan = maxScan || 30;
+    const kws = (keywords || []).map(k => U.norm(k).replace(/\s/g, ''));
+    let best = -1, bestScore = -1;
+    for (let i = 0; i < Math.min(aoa.length, maxScan); i++) {
+      const row = aoa[i] || [];
+      const cells = row.map(c => U.norm(c).replace(/\s/g, ''));
+      let score = 0;
+      if (kws.length) score = kws.filter(k => cells.some(c => c && c.includes(k))).length * 10;
+      const strs = row.filter(c => typeof c === 'string' && c.trim() !== '').length;
+      const nums = row.filter(c => typeof c === 'number').length;
+      score += strs - nums * 2;
+      if (strs >= 2 && score > bestScore) { bestScore = score; best = i; }
+    }
+    return best < 0 ? 0 : best;
+  },
+  toObjects(aoa, headerRow){
+    headerRow = headerRow || 0;
+    const raw = (aoa[headerRow] || []).map((h, i) => { const t = U.norm(h); return t === '' ? 'col' + (i + 1) : t; });
+    const seen = {};
+    const headers = raw.map(h => { if (seen[h]) { seen[h]++; return h + '_' + seen[h]; } seen[h] = 1; return h; });
+    const width = Math.max(headers.length, ...aoa.slice(headerRow + 1, headerRow + 200).map(r => (r || []).length), 0);
+    for (let i = headers.length; i < width; i++) headers.push('col' + (i + 1));
+    const out = [];
+    for (let r = headerRow + 1; r < aoa.length; r++) {
+      const row = aoa[r] || [];
+      if (!row.some(c => c != null && c !== '')) continue;
+      const o = {};
+      headers.forEach((h, i) => { o[h] = row[i] === undefined ? null : row[i]; });
+      out.push(o);
+    }
+    return out;
+  },
+  groupBy(arr, keyFn){
+    const m = new Map();
+    for (const x of arr) { const k = keyFn(x); if (!m.has(k)) m.set(k, []); m.get(k).push(x); }
+    return m;
+  },
+  sum(arr, fn){ let s = 0; for (const x of arr) { const v = U.num(fn ? fn(x) : x); if (v != null) s += v; } return s; },
+  round(x, d){ d = d || 0; const p = Math.pow(10, d); return Math.round((x + Number.EPSILON) * p) / p; }
+};
+</script>
+<script type="text/plain" id="worker-tail">
+self.onmessage = async (e) => {
+  const { code, files } = e.data;
+  try {
+    const AsyncFunction = Object.getPrototypeOf(async function(){}).constructor;
+    const fn = new AsyncFunction('files', 'U', code);
+    const out = await fn(files, U);
+    self.postMessage({ ok: true, out });
+  } catch (err) {
+    self.postMessage({ ok: false, error: String((err && err.stack) || err).slice(0, 2000) });
+  }
+};
+</script>
+
+<script>
+(function(){
+'use strict';
+const $ = id => document.getElementById(id);
+const U_SRC = $('u-src').textContent;
+const U = new Function(U_SRC + '\nreturn U;')();
+const WORKER_URL = URL.createObjectURL(new Blob([U_SRC + '\n' + $('worker-tail').textContent], { type: 'text/javascript' }));
+const API_URL = 'https://api.anthropic.com/v1/messages';
+const MAX_AUTO_FIX = 2;
+const EXEC_TIMEOUT_MS = 90000;
+
+const state = { files: [], conv: [], lastToolId: null, lastResult: null, lastCode: '', usage: { in: 0, out: 0 }, busy: false, activeTab: 0 };
+
+/* ---------- API key ---------- */
+function lsGet(k){ try { return localStorage.getItem(k); } catch (e) { return null; } }
+function lsSet(k, v){ try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch (e) {} }
+(function initKey(){
+  const k = lsGet('xaw_key');
+  if (k) { $('apiKey').value = k; $('keepKey').checked = true; }
+  const m = lsGet('xaw_model');
+  if (m) { if ([...$('model').options].some(o => o.value === m)) $('model').value = m; else { $('model').value = 'custom'; $('modelCustom').value = m; $('modelCustom').classList.remove('hidden'); } }
+})();
+$('keepKey').addEventListener('change', () => lsSet('xaw_key', $('keepKey').checked ? $('apiKey').value.trim() : null));
+$('apiKey').addEventListener('input', () => { if ($('keepKey').checked) lsSet('xaw_key', $('apiKey').value.trim()); });
+$('model').addEventListener('change', () => { $('modelCustom').classList.toggle('hidden', $('model').value !== 'custom'); lsSet('xaw_model', getModel()); });
+$('modelCustom').addEventListener('input', () => lsSet('xaw_model', getModel()));
+function getModel(){ return $('model').value === 'custom' ? $('modelCustom').value.trim() : $('model').value; }
+
+/* ---------- File loading ---------- */
+const drop = $('drop');
+drop.addEventListener('click', () => $('fileInput').click());
+drop.addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('over'); });
+drop.addEventListener('dragleave', () => drop.classList.remove('over'));
+drop.addEventListener('drop', e => { e.preventDefault(); drop.classList.remove('over'); addFiles([...e.dataTransfer.files]); });
+$('fileInput').addEventListener('change', e => { addFiles([...e.target.files]); e.target.value = ''; });
+$('clearFiles').addEventListener('click', () => { state.files = []; renderFiles(); });
+
+function serialToDate(v, is1904){ return new Date(Math.round((v - (is1904 ? 24107 : 25569)) * 86400000)); }
+
+function decodeCsv(buf){
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(buf); }
+  catch (e) { try { return new TextDecoder('euc-kr').decode(buf); } catch (e2) { return new TextDecoder().decode(buf); } }
+}
+
+function parseWorkbook(buf, fileName){
+  const isCsv = /\.csv$/i.test(fileName);
+  const wb = isCsv
+    ? XLSX.read(decodeCsv(buf).replace(/^\uFEFF/, ''), { type: 'string', raw: false, cellDates: false })
+    : XLSX.read(new Uint8Array(buf), { type: 'array', cellDates: false, cellNF: true });
+  const is1904 = !!(wb.Workbook && wb.Workbook.WBProps && wb.Workbook.WBProps.date1904);
+  const sheets = [];
+  for (const sn of wb.SheetNames) {
+    const ws = wb.Sheets[sn];
+    if (!ws || !ws['!ref']) { sheets.push({ name: sn, rows: [], nRows: 0, nCols: 0 }); continue; }
+    const rng = XLSX.utils.decode_range(ws['!ref']);
+    const lastC = Math.min(rng.e.c, rng.s.c + 299);
+    const lastR = Math.min(rng.e.r, rng.s.r + 499999);
+    const rows = [];
+    let nCols = 0;
+    for (let R = rng.s.r; R <= lastR; R++) {
+      const row = [];
+      for (let C = rng.s.c; C <= lastC; C++) {
+        const cell = ws[XLSX.utils.encode_cell({ r: R, c: C })];
+        let v = null;
+        if (cell) {
+          if (cell.t === 'n' && cell.z && XLSX.SSF.is_date(cell.z)) v = serialToDate(cell.v, is1904);
+          else if (cell.t === 'd') v = cell.v;
+          else if (cell.t === 'e' || cell.t === 'z') v = null;
+          else v = cell.v === undefined ? null : cell.v;
+          if (typeof v === 'string' && isCsv) { const t = v.trim(); if (t !== '' && /^-?[\d,]+(\.\d+)?$/.test(t)) v = U.num(t); }
+        }
+        row.push(v);
+      }
+      while (row.length && (row[row.length - 1] === null || row[row.length - 1] === '')) row.pop();
+      if (row.length > nCols) nCols = row.length;
+      rows.push(row);
+    }
+    while (rows.length && rows[rows.length - 1].length === 0) rows.pop();
+    sheets.push({ name: sn, rows, nRows: rows.length, nCols, truncated: lastC < rng.e.c || lastR < rng.e.r });
+  }
+  return sheets;
+}
+
+async function addFiles(list){
+  const ok = list.filter(f => /\.(xlsx|xlsm|xls|csv)$/i.test(f.name));
+  if (!ok.length) return;
+  drop.textContent = '파일을 읽는 중입니다...';
+  for (const f of ok) {
+    try {
+      const buf = await f.arrayBuffer();
+      const sheets = parseWorkbook(buf, f.name);
+      state.files.push({ name: f.name, size: f.size, sheets });
+    } catch (e) {
+      alert('파일을 읽지 못했습니다: ' + f.name + '\n' + e.message);
+    }
+  }
+  drop.textContent = '엑셀 파일을 여기에 끌어다 놓거나 클릭하여 선택하십시오 (xlsx, xlsm, xls, csv / 개수 제한 없음)';
+  renderFiles();
+}
+
+function fmtBytes(b){ return b > 1048576 ? (b / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(b / 1024)) + ' KB'; }
+
+function renderFiles(){
+  const tb = $('fileTable').querySelector('tbody');
+  tb.innerHTML = '';
+  state.files.forEach((f, i) => {
+    const tr = document.createElement('tr');
+    const rows = f.sheets.reduce((a, s) => a + s.nRows, 0);
+    tr.innerHTML = `<td class="n">${i + 1}</td><td></td><td></td><td class="n">${rows.toLocaleString('ko-KR')}</td><td class="n">${fmtBytes(f.size)}</td><td style="text-align:center"><button class="sec sm">삭제</button></td>`;
+    tr.children[1].textContent = f.name;
+    tr.children[2].textContent = f.sheets.map(s => s.name).join(', ') + (f.sheets.some(s => s.truncated) ? ' (일부 범위 생략)' : '');
+    tr.querySelector('button').addEventListener('click', () => { state.files.splice(i, 1); renderFiles(); });
+    tb.appendChild(tr);
+  });
+  $('fileTableWrap').classList.toggle('hidden', !state.files.length);
+  const tot = state.files.reduce((a, f) => a + f.sheets.reduce((b, s) => b + s.nRows, 0), 0);
+  $('fileSummary').textContent = state.files.length ? `${state.files.length}개 파일 / 총 ${tot.toLocaleString('ko-KR')}행` : '파일 없음';
+  updateBriefSize();
+}
+
+/* ---------- Data brief for Claude ---------- */
+function sampleCell(v){
+  if (v instanceof Date) return '@date ' + U.ymd(v);
+  if (typeof v === 'string' && v.length > 60) return v.slice(0, 57) + '...';
+  return v;
+}
+function rowLine(r, i){ return `  r${i}: ${JSON.stringify((r || []).slice(0, 60).map(sampleCell))}`; }
+
+function buildBrief(){
+  const n = Math.max(5, Math.min(200, parseInt($('sampleRows').value, 10) || 25));
+  const compact = $('compactSame').checked;
+  const sigs = [];
+  const parts = [];
+  state.files.forEach((f, fi) => {
+    const sig = f.sheets.map(s => s.name + ':' + s.nCols).join('|');
+    const same = compact ? sigs.indexOf(sig) : -1;
+    sigs.push(sig);
+    parts.push(`### files[${fi}]  fileName: ${JSON.stringify(f.name)}`);
+    if (same >= 0) parts.push(`  (same sheet names and column counts as files[${same}]; abbreviated sample)`);
+    f.sheets.forEach(s => {
+      parts.push(`- sheet ${JSON.stringify(s.name)}: ${s.nRows} rows x ${s.nCols} cols${s.truncated ? ' (range capped at 300 cols / 500k rows)' : ''}`);
+      if (!s.nRows) return;
+      const k = same >= 0 ? Math.min(5, n) : n;
+      const lines = s.rows.slice(0, k).map(rowLine);
+      if (s.nRows > k) {
+        const tailStart = Math.max(k, s.nRows - 3);
+        if (tailStart > k) lines.push('  ...');
+        for (let i = tailStart; i < s.nRows; i++) lines.push(rowLine(s.rows[i], i));
+      }
+      parts.push(lines.join('\n'));
+    });
+  });
+  return parts.join('\n');
+}
+function updateBriefSize(){
+  if (!state.files.length) { $('briefSize').textContent = ''; return; }
+  const len = buildBrief().length;
+  $('briefSize').textContent = `전송 샘플 약 ${len.toLocaleString('ko-KR')}자 (추정 ${Math.round(len / 2.8).toLocaleString('ko-KR')} 토큰)`;
+}
+$('sampleRows').addEventListener('change', updateBriefSize);
+$('compactSame').addEventListener('change', updateBriefSize);
+
+/* ---------- Prompt ---------- */
+const SYSTEM_PROMPT = `You are an Excel data-processing engine embedded in a browser tool used by a Korean asset-management professional (fund manager). The user uploads one or more spreadsheet files. You see only a SAMPLE of each sheet. You write JavaScript that runs in the browser on the FULL data and produces the requested output workbook and/or answers the user's question.
+
+Always respond by calling the deliver_result tool.
+
+## Runtime
+Your \`code\` is the BODY of: async function (files, U) { <code> }. It runs in a Web Worker: no DOM, no network, no imports, no console output visible. It must \`return\` an object of the shape described below.
+
+files is an array: files[i] = { fileName: string, sheetNames: string[], sheets: { [sheetName]: any[][] } }
+Each sheet is an array of rows (row 0 = first row of the used range). Each row is an array of cell values: number, string, boolean, Date (UTC midnight for dates), or null. Rows can have different lengths; blank rows are []. Formula cells hold cached values. Merged cells hold the value only in their top-left cell.
+In the sample, a cell shown as "@date YYYY-MM-DD" is a JS Date object in the real data. Strings longer than 60 chars are truncated in the sample only. Sample lines are labelled r{index} with the real row index.
+
+U helper library:
+- U.norm(s): string trimmed with whitespace collapsed ('' for null)
+- U.num(v): number|null. Parses numbers, "1,234", "(1,234)" or "△1,234" as negative, "12.5%" -> 0.125, "-" -> null
+- U.date(v): Date|null. Accepts Date, Excel serial, "2026-12-18", "2026.12.18", "2026/12/18", "20261218", 20261218
+- U.ymd(v): "YYYY-MM-DD" or ''
+- U.findHeaderRow(aoa, keywords?, maxScan=30): index of the most likely header row (keywords boost)
+- U.toObjects(aoa, headerRowIndex): array of objects keyed by normalized header text (empty -> "col{n}", duplicates -> "name_2"); blank rows skipped
+- U.groupBy(arr, keyFn): Map key -> array
+- U.sum(arr, fn?): sum using U.num, nulls ignored
+- U.round(x, digits=0)
+
+## Return value
+return {
+  sheets: [
+    {
+      name: "요약",                          // <= 31 chars, unique
+      title: "optional title line shown above the table",
+      columns: [ { header: "펀드명", type: "text" }, { header: "평가손익", type: "number", decimals: 0, signColor: true } ],
+      rows: [ ["11호", 123456] ],            // arrays aligned with columns
+      totalRow: true                        // optional: appends a SUM row for number/integer columns
+    }
+  ],
+  answer: "optional Korean text with findings and figures",
+  log: ["optional notes: rows skipped, assumptions"]
+}
+Column types: "text" | "number" | "integer" | "percent" (value is a fraction: 0.053 means 5.3%) | "date" (Date object). decimals applies to number and percent. signColor: true for P&L, return, change and difference columns (positive red, negative blue, Korean convention). Number cells must hold numbers, not formatted strings. Date cells must hold Date objects. sheets may be [] when only an answer is needed.
+
+## Rules
+- The code must work on the full data, never only on sample rows. Never hardcode data values seen in the sample. Process every file unless told otherwise; when files share a layout, loop over them and keep a source column (e.g. file name) when merging.
+- Locate header rows and columns by header text (whitespace-insensitive) rather than fixed positions where possible. Fall back to positions only when there is no header.
+- Be defensive: skip blank, subtotal and total rows sensibly, coerce with U.num and U.date, never throw because of one bad row. Record anything skipped or assumed in log.
+- If the user asks a question, compute the figures in code and build the answer string from computed values (template strings) in Korean, professional tone, no emojis. You may also return supporting sheets.
+- The explanation field: Korean, concise, professional tone, no emojis. State which files, sheets and columns are used and any assumptions.
+- Output headers in Korean unless the source uses other terms. Sort rows meaningfully.
+- Must finish within about 60 seconds on up to a few million cells; avoid quadratic loops over large sheets.
+- On a follow-up instruction, return the complete revised code (not a diff).`;
+
+const TOOL = {
+  name: 'deliver_result',
+  description: 'Deliver the JavaScript processing code, a Korean explanation, and an output file name.',
+  input_schema: {
+    type: 'object',
+    properties: {
+      explanation: { type: 'string', description: 'Korean. What the code does, which files/sheets/columns it uses, and assumptions.' },
+      code: { type: 'string', description: 'Body of async function(files, U). Must return { sheets, answer?, log? }.' },
+      output_filename: { type: 'string', description: 'Suggested .xlsx file name (Korean allowed), no path.' }
+    },
+    required: ['explanation', 'code', 'output_filename']
+  }
+};
+
+async function callClaude(){
+  const key = $('apiKey').value.trim();
+  if (!key) throw new Error('API 키를 입력하십시오.');
+  const model = getModel();
+  if (!model) throw new Error('모델 ID를 입력하십시오.');
+  const res = await fetch(API_URL, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      'x-api-key': key,
+      'anthropic-version': '2023-06-01',
+      'anthropic-dangerous-direct-browser-access': 'true'
+    },
+    body: JSON.stringify({
+      model, max_tokens: 16000, system: SYSTEM_PROMPT,
+      tools: [TOOL], tool_choice: { type: 'tool', name: 'deliver_result' },
+      messages: state.conv
+    })
+  });
+  let data;
+  try { data = await res.json(); } catch (e) { data = null; }
+  if (!res.ok) {
+    const msg = data && data.error ? `${data.error.type}: ${data.error.message}` : `HTTP ${res.status}`;
+    throw new Error('API 오류 - ' + msg);
+  }
+  if (data.usage) {
+    state.usage.in += (data.usage.input_tokens || 0) + (data.usage.cache_read_input_tokens || 0) + (data.usage.cache_creation_input_tokens || 0);
+    state.usage.out += data.usage.output_tokens || 0;
+    $('usage').textContent = `누적 사용량: 입력 ${state.usage.in.toLocaleString('ko-KR')} / 출력 ${state.usage.out.toLocaleString('ko-KR')} 토큰`;
+  }
+  state.conv.push({ role: 'assistant', content: data.content });
+  const tu = (data.content || []).find(b => b.type === 'tool_use');
+  if (!tu) throw new Error('모델 응답에 처리 코드가 없습니다.' + (data.stop_reason === 'max_tokens' ? ' (응답 길이 초과)' : ''));
+  if (data.stop_reason === 'max_tokens') throw new Error('응답이 최대 길이를 초과해 코드가 잘렸습니다. 작업을 나누어 지시하십시오.');
+  state.lastToolId = tu.id;
+  return tu.input;
+}
+
+/* ---------- Sandbox execution ---------- */
+function filesForWorker(){
+  return state.files.map(f => {
+    const sheets = {};
+    f.sheets.forEach(s => { sheets[s.name] = s.rows; });
+    return { fileName: f.name, sheetNames: f.sheets.map(s => s.name), sheets };
+  });
+}
+function execute(code){
+  return new Promise(resolve => {
+    const w = new Worker(WORKER_URL);
+    const timer = setTimeout(() => { w.terminate(); resolve({ ok: false, error: 'Timeout: execution exceeded ' + (EXEC_TIMEOUT_MS / 1000) + ' seconds.' }); }, EXEC_TIMEOUT_MS);
+    w.onmessage = e => { clearTimeout(timer); w.terminate(); resolve(e.data); };
+    w.onerror = e => { clearTimeout(timer); w.terminate(); resolve({ ok: false, error: 'Worker error: ' + (e.message || 'syntax error in code') }); e.preventDefault && e.preventDefault(); };
+    w.postMessage({ code, files: filesForWorker() });
+  });
+}
+function validateOut(out){
+  if (!out || typeof out !== 'object') return 'Return value must be an object { sheets, answer?, log? }.';
+  if (out.sheets == null) out.sheets = [];
+  if (!Array.isArray(out.sheets)) return 'sheets must be an array.';
+  for (let i = 0; i < out.sheets.length; i++) {
+    const s = out.sheets[i];
+    if (!s || typeof s !== 'object') return `sheets[${i}] must be an object.`;
+    if (!Array.isArray(s.columns) || !s.columns.length) return `sheets[${i}].columns must be a non-empty array.`;
+    if (!Array.isArray(s.rows)) return `sheets[${i}].rows must be an array.`;
+    for (let j = 0; j < s.rows.length; j++) if (!Array.isArray(s.rows[j])) return `sheets[${i}].rows[${j}] is not an array.`;
+    s.columns = s.columns.map(c => typeof c === 'string' ? { header: c, type: 'text' } : c);
+  }
+  if (!out.sheets.length && !out.answer) return 'Neither sheets nor answer was returned.';
+  return null;
+}
+function resultSummary(out){
+  const lines = out.sheets.map(s => `- sheet "${s.name}": ${s.rows.length} rows; columns ${JSON.stringify(s.columns.map(c => c.header))}; first rows ${JSON.stringify(s.rows.slice(0, 3).map(r => r.map(sampleCell)))}`);
+  if (out.answer) lines.push('answer: ' + String(out.answer).slice(0, 1500));
+  if (out.log && out.log.length) lines.push('log: ' + JSON.stringify(out.log).slice(0, 1500));
+  return lines.join('\n');
+}
+
+/* ---------- Run flow ---------- */
+function log(msg){
+  const t = new Date();
+  const ts = String(t.getHours()).padStart(2, '0') + ':' + String(t.getMinutes()).padStart(2, '0') + ':' + String(t.getSeconds()).padStart(2, '0');
+  $('log').textContent += `[${ts}] ${msg}\n`;
+  $('log').scrollTop = $('log').scrollHeight;
+}
+function setBusy(b){ state.busy = b; ['runBtn', 'refineBtn', 'rerunBtn', 'downloadBtn'].forEach(id => $(id).disabled = b); }
+
+async function generateAndRun(firstUserContent){
+  state.conv.push({ role: 'user', content: firstUserContent });
+  for (let attempt = 0; attempt <= MAX_AUTO_FIX; attempt++) {
+    log(attempt === 0 ? `Claude(${getModel()})에 처리 코드 생성 요청` : `실행 오류 수정 요청 (${attempt}/${MAX_AUTO_FIX})`);
+    const r = await callClaude();
+    state.lastCode = r.code;
+    $('codeView').value = r.code;
+    log('코드 수신, 브라우저에서 전체 데이터에 대해 실행 중');
+    const ex = await execute(r.code);
+    let err = ex.ok ? validateOut(ex.out) : ex.error;
+    if (!err) {
+      log('실행 완료');
+      showResult(ex.out, r);
+      return;
+    }
+    log('실행 오류: ' + String(err).split('\n')[0]);
+    state.conv.push({ role: 'user', content: [{ type: 'tool_result', tool_use_id: state.lastToolId, is_error: true, content: 'Execution failed:\n' + err + '\nFix the code and call deliver_result again with the complete code.' }] });
+  }
+  state.conv.pop();
+  throw new Error('자동 수정 한도를 초과했습니다. 지시를 더 구체적으로 하거나 모델을 변경해 다시 실행하십시오.');
+}
+
+$('runBtn').addEventListener('click', async () => {
+  if (state.busy) return;
+  if (!state.files.length) { alert('파일을 먼저 업로드하십시오.'); return; }
+  const ins = $('instruction').value.trim();
+  if (!ins) { alert('작업 지시를 입력하십시오.'); return; }
+  state.conv = []; state.lastResult = null;
+  $('resultSec').classList.remove('hidden');
+  $('resultBody').classList.add('hidden');
+  $('log').textContent = '';
+  setBusy(true);
+  try {
+    const brief = buildBrief();
+    log(`샘플 데이터 구성 완료 (${state.files.length}개 파일, ${brief.length.toLocaleString('ko-KR')}자)`);
+    await generateAndRun(`## User instruction\n${ins}\n\n## Uploaded data (sample)\n${brief}`);
+  } catch (e) { log(e.message); }
+  setBusy(false);
+});
+
+$('refineBtn').addEventListener('click', async () => {
+  if (state.busy || !state.lastResult) return;
+  const ins = $('followUp').value.trim();
+  if (!ins) { alert('수정 지시를 입력하십시오.'); return; }
+  setBusy(true);
+  try {
+    await generateAndRun([
+      { type: 'tool_result', tool_use_id: state.lastToolId, content: 'Executed successfully. Output summary:\n' + resultSummary(state.lastResult) },
+      { type: 'text', text: 'Follow-up instruction: ' + ins }
+    ]);
+    $('followUp').value = '';
+  } catch (e) { log(e.message); }
+  setBusy(false);
+});
+
+$('rerunBtn').addEventListener('click', async () => {
+  if (state.busy) return;
+  setBusy(true);
+  log('수정한 코드로 재실행 (API 호출 없음)');
+  const ex = await execute($('codeView').value);
+  const err = ex.ok ? validateOut(ex.out) : ex.error;
+  if (err) log('실행 오류: ' + err);
+  else { log('실행 완료'); showResult(ex.out, null); }
+  setBusy(false);
+});
+
+/* ---------- Result display ---------- */
+function decimalsFor(col, rows, ci){
+  if (col.decimals != null) return col.decimals;
+  if (col.type === 'integer') return 0;
+  if (col.type === 'percent') return 2;
+  for (let i = 0; i < rows.length && i < 5000; i++) { const v = rows[i][ci]; if (typeof v === 'number' && !Number.isInteger(v)) return 2; }
+  return 0;
+}
+function isNumCol(c){ return c.type === 'number' || c.type === 'integer' || c.type === 'percent'; }
+function coerce(v, col){
+  if (v == null || v === '') return null;
+  if (isNumCol(col)) { const n = U.num(v); return n == null ? (typeof v === 'string' ? v : null) : n; }
+  if (col.type === 'date') { const d = U.date(v); return d || String(v); }
+  if (v instanceof Date) return U.ymd(v);
+  return v;
+}
+function prepare(out){
+  const used = new Set();
+  out.sheets.forEach((s, i) => {
+    let name = String(s.name || ('Sheet' + (i + 1))).replace(/[\[\]:*?\/\\]/g, ' ').trim().slice(0, 31) || ('Sheet' + (i + 1));
+    let base = name, k = 2;
+    while (used.has(name.toLowerCase())) { const suf = '_' + k++; name = base.slice(0, 31 - suf.length) + suf; }
+    used.add(name.toLowerCase());
+    s.name = name;
+    s.columns.forEach(c => { c.header = String(c.header == null ? '' : c.header); c.type = c.type || 'text'; });
+    s.rows = s.rows.map(r => s.columns.map((c, ci) => coerce(r[ci], c)));
+    s.columns.forEach((c, ci) => { c._dec = decimalsFor(c, s.rows, ci); });
+    if (s.totalRow) s._totals = s.columns.map((c, ci) => (c.type === 'number' || c.type === 'integer') ? s.rows.reduce((a, r) => a + (typeof r[ci] === 'number' ? r[ci] : 0), 0) : null);
+  });
+  return out;
+}
+function fmt(v, c){
+  if (v == null) return '';
+  if (typeof v === 'number') {
+    if (c.type === 'percent') return (v * 100).toLocaleString('ko-KR', { minimumFractionDigits: c._dec, maximumFractionDigits: c._dec }) + '%';
+    if (isNumCol(c)) return v.toLocaleString('ko-KR', { minimumFractionDigits: c._dec, maximumFractionDigits: c._dec });
+    return String(v);
+  }
+  if (v instanceof Date) return U.ymd(v);
+  return String(v);
+}
+function showResult(out, r){
+  prepare(out);
+  state.lastResult = out;
+  if (r) {
+    $('explanation').textContent = r.explanation || '';
+    let fn = String(r.output_filename || '작업결과').replace(/[\\\/:*?"<>|]/g, '_').trim();
+    if (!/\.xlsx$/i.test(fn)) fn += '.xlsx';
+    $('outName').value = fn;
+  }
+  if (out.log && out.log.length) out.log.forEach(l => log('처리 메모: ' + l));
+  const a = $('answer');
+  a.classList.toggle('hidden', !out.answer);
+  a.textContent = out.answer || '';
+  const hasSheets = out.sheets.length > 0;
+  ['outName', 'downloadBtn', 'tabs', 'preview', 'previewNote'].forEach(id => $(id).classList.toggle('hidden', !hasSheets));
+  $('outInfo').textContent = hasSheets ? `${out.sheets.length}개 시트 / ${out.sheets.reduce((x, s) => x + s.rows.length, 0).toLocaleString('ko-KR')}행` : '';
+  state.activeTab = 0;
+  renderTabs();
+  $('resultBody').classList.remove('hidden');
+}
+function renderTabs(){
+  const out = state.lastResult; const tabs = $('tabs'); tabs.innerHTML = '';
+  out.sheets.forEach((s, i) => {
+    const b = document.createElement('button');
+    b.textContent = s.name; if (i === state.activeTab) b.className = 'on';
+    b.addEventListener('click', () => { state.activeTab = i; renderTabs(); });
+    tabs.appendChild(b);
+  });
+  if (out.sheets.length) renderPreview(out.sheets[state.activeTab]);
+}
+function renderPreview(s){
+  const LIMIT = 200;
+  const tbl = document.createElement('table'); tbl.className = 'grid';
+  const thead = tbl.createTHead().insertRow();
+  s.columns.forEach(c => { const th = document.createElement('th'); th.textContent = c.header; thead.appendChild(th); });
+  const tb = tbl.createTBody();
+  const addRow = (r, cls) => {
+    const tr = tb.insertRow(); if (cls) tr.className = cls;
+    s.columns.forEach((c, ci) => {
+      const td = tr.insertCell(); const v = r[ci];
+      td.textContent = fmt(v, c);
+      if (typeof v === 'number' && isNumCol(c)) { td.className = 'n'; if (c.signColor) td.className += v > 0 ? ' pos' : v < 0 ? ' neg' : ''; }
+    });
+  };
+  s.rows.slice(0, LIMIT).forEach(r => addRow(r));
+  if (s._totals && s.rows.length <= LIMIT) { const t = s._totals.slice(); if (t[0] == null) t[0] = '합계'; addRow(t, 'tot'); }
+  $('preview').innerHTML = ''; $('preview').appendChild(tbl);
+  $('previewNote').textContent = (s.title ? s.title + '  |  ' : '') + (s.rows.length > LIMIT ? `미리보기는 상위 ${LIMIT}행만 표시합니다 (전체 ${s.rows.length.toLocaleString('ko-KR')}행은 엑셀 파일에 포함).` : `전체 ${s.rows.length.toLocaleString('ko-KR')}행`);
+}
+
+/* ---------- Excel export ---------- */
+const FONT = '나눔고딕';
+const BORDER = { style: 'thin', color: { argb: 'FFBFBFBF' } };
+const BORDERS = { top: BORDER, left: BORDER, bottom: BORDER, right: BORDER };
+function numFmt(c){
+  if (c.type === 'percent') return c._dec ? '0.' + '0'.repeat(c._dec) + '%' : '0%';
+  if (c.type === 'number' || c.type === 'integer') return c._dec ? '#,##0.' + '0'.repeat(c._dec) : '#,##0';
+  if (c.type === 'date') return 'yyyy-mm-dd';
+  return '@';
+}
+function textWidth(s){ let w = 0; for (const ch of String(s)) w += /[\u1100-\u11ff\u3130-\u318f\uac00-\ud7af\u4e00-\u9fff\u3000-\u303f]/.test(ch) ? 2 : 1; return w; }
+function colLetter(n){ let s = ''; while (n > 0) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); } return s; }
+
+async function buildWorkbook(out){
+  const wb = new ExcelJS.Workbook();
+  wb.creator = 'Excel AI Workbench'; wb.created = new Date();
+  for (const s of out.sheets) {
+    const ws = wb.addWorksheet(s.name, { views: [{ showGridLines: false }] });
+    let r = 1;
+    if (s.title) {
+      const c = ws.getCell(1, 1); c.value = s.title; c.font = { name: FONT, size: 12, bold: true, color: { argb: 'FF1A1A1A' } };
+      r = 3;
+    }
+    const headerRow = r;
+    s.columns.forEach((col, ci) => {
+      const c = ws.getCell(r, ci + 1);
+      c.value = col.header;
+      c.font = { name: FONT, size: 10, bold: true, color: { argb: 'FFFFFFFF' } };
+      c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF3A3A3A' } };
+      c.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+      c.border = BORDERS;
+    });
+    ws.getRow(r).height = 22;
+    const fmts = s.columns.map(numFmt);
+    for (const row of s.rows) {
+      r++;
+      s.columns.forEach((col, ci) => {
+        const c = ws.getCell(r, ci + 1); const v = row[ci];
+        c.value = v == null ? null : v;
+        const color = (col.signColor && typeof v === 'number') ? (v > 0 ? 'FFC00000' : v < 0 ? 'FF1F4E9F' : 'FF1A1A1A') : 'FF1A1A1A';
+        c.font = { name: FONT, size: 10, color: { argb: color } };
+        c.border = BORDERS;
+        if (typeof v === 'number' || v instanceof Date) { c.numFmt = fmts[ci]; c.alignment = { horizontal: v instanceof Date ? 'center' : 'right' }; }
+      });
+    }
+    const lastData = r;
+    if (s._totals) {
+      r++;
+      s.columns.forEach((col, ci) => {
+        const c = ws.getCell(r, ci + 1); const t = s._totals[ci];
+        if (t != null) {
+          const L = colLetter(ci + 1);
+          c.value = lastData > headerRow ? { formula: `SUM(${L}${headerRow + 1}:${L}${lastData})`, result: t } : 0;
+          c.numFmt = fmts[ci]; c.alignment = { horizontal: 'right' };
+        } else if (ci === 0) { c.value = '합계'; c.alignment = { horizontal: 'center' }; }
+        const color = (col.signColor && typeof t === 'number') ? (t > 0 ? 'FFC00000' : t < 0 ? 'FF1F4E9F' : 'FF1A1A1A') : 'FF1A1A1A';
+        c.font = { name: FONT, size: 10, bold: true, color: { argb: color } };
+        c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF0F0F0' } };
+        c.border = { top: { style: 'thin', color: { argb: 'FF7F7F7F' } }, left: BORDER, bottom: { style: 'thin', color: { argb: 'FF7F7F7F' } }, right: BORDER };
+      });
+    }
+    s.columns.forEach((col, ci) => {
+      let w = col.width || textWidth(col.header) + 2;
+      if (!col.width) {
+        for (let i = 0; i < s.rows.length && i < 2000; i++) w = Math.max(w, textWidth(fmt(s.rows[i][ci], col)) + 2);
+        w = Math.min(Math.max(w, 8), 60);
+      }
+      ws.getColumn(ci + 1).width = w;
+    });
+    ws.views = [{ state: 'frozen', ySplit: headerRow, showGridLines: false }];
+    if (s.rows.length) ws.autoFilter = { from: { row: headerRow, column: 1 }, to: { row: lastData, column: s.columns.length } };
+  }
+  return wb.xlsx.writeBuffer();
+}
+
+$('downloadBtn').addEventListener('click', async () => {
+  if (!state.lastResult || !state.lastResult.sheets.length) return;
+  setBusy(true);
+  try {
+    const buf = await buildWorkbook(state.lastResult);
+    let name = $('outName').value.trim() || '작업결과.xlsx';
+    if (!/\.xlsx$/i.test(name)) name += '.xlsx';
+    const url = URL.createObjectURL(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+    const a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+    log('엑셀 파일 생성: ' + name);
+  } catch (e) { log('엑셀 생성 오류: ' + e.message); }
+  setBusy(false);
+});
+
+window.__xaw = { state, buildWorkbook, U };
+})();
+</script>
+</body>
+</html>
