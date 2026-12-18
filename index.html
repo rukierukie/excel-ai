@@ -368,7 +368,12 @@ function sampleCell(v){
   if (typeof v === 'string' && v.length > 60) return v.slice(0, 57) + '...';
   return v;
 }
-function rowLine(r, i){ return `  r${i}: ${JSON.stringify((r || []).slice(0, 60).map(sampleCell))}`; }
+function rowLine(r, i){
+  let s = JSON.stringify((r || []).slice(0, 60).map(sampleCell));
+  if (s.length > 1200) s = s.slice(0, 1200) + ' ...(row truncated)';
+  return `  r${i}: ${s}`;
+}
+const SHEET_CHAR_CAP = 12000;
 
 function buildBrief(){
   const n = Math.max(5, Math.min(200, parseInt($('sampleRows').value, 10) || 25));
@@ -391,7 +396,9 @@ function buildBrief(){
         if (tailStart > k) lines.push('  ...');
         for (let i = tailStart; i < s.nRows; i++) lines.push(rowLine(s.rows[i], i));
       }
-      parts.push(lines.join('\n'));
+      let block = lines.join('\n');
+      if (block.length > SHEET_CHAR_CAP) block = block.slice(0, SHEET_CHAR_CAP) + '\n  ...(sample truncated for size)';
+      parts.push(block);
     });
   });
   return parts.join('\n');
@@ -407,7 +414,7 @@ $('compactSame').addEventListener('change', updateBriefSize);
 /* ---------- Prompt ---------- */
 const SYSTEM_PROMPT = `You are an Excel data-processing engine embedded in a browser tool used by a Korean asset-management professional (fund manager). The user uploads one or more spreadsheet files. You see only a SAMPLE of each sheet. You write JavaScript that runs in the browser on the FULL data and produces the requested output workbook and/or answers the user's question.
 
-Always respond by calling the deliver_result tool.
+Always respond by calling the deliver_result tool exactly once (never reply with plain text only).
 
 ## Runtime
 Your \`code\` is the BODY of: async function (files, U) { <code> }. It runs in a Web Worker: no DOM, no network, no imports, no console output visible. It must \`return\` an object of the shape described below.
@@ -482,7 +489,7 @@ async function callClaude(){
     },
     body: JSON.stringify({
       model, max_tokens: 16000, system: SYSTEM_PROMPT,
-      tools: [TOOL], tool_choice: { type: 'tool', name: 'deliver_result' },
+      tools: [TOOL], tool_choice: { type: 'auto' },
       messages: state.conv
     })
   });
@@ -498,11 +505,26 @@ async function callClaude(){
     $('usage').textContent = `누적 사용량: 입력 ${state.usage.in.toLocaleString('ko-KR')} / 출력 ${state.usage.out.toLocaleString('ko-KR')} 토큰`;
   }
   state.conv.push({ role: 'assistant', content: data.content });
-  const tu = (data.content || []).find(b => b.type === 'tool_use');
-  if (!tu) throw new Error('모델 응답에 처리 코드가 없습니다.' + (data.stop_reason === 'max_tokens' ? ' (응답 길이 초과)' : ''));
   if (data.stop_reason === 'max_tokens') throw new Error('응답이 최대 길이를 초과해 코드가 잘렸습니다. 작업을 나누어 지시하십시오.');
-  state.lastToolId = tu.id;
-  return tu.input;
+  const tu = (data.content || []).find(b => b.type === 'tool_use' && b.name === 'deliver_result');
+  if (tu && tu.input && tu.input.code) { state.lastToolId = tu.id; return tu.input; }
+  state.lastToolId = null;
+  const text = (data.content || []).filter(b => b.type === 'text').map(b => b.text).join('\n');
+  const parsed = parseTextReply(text);
+  if (!parsed) throw new Error('모델 응답에서 처리 코드를 찾지 못했습니다. 다시 실행하십시오.');
+  return parsed;
+}
+
+function parseTextReply(text){
+  const j = text.match(/```json\s*([\s\S]*?)```/);
+  if (j) { try { const o = JSON.parse(j[1]); if (o && o.code) return o; } catch (e) {} }
+  const c = text.match(/```(?:javascript|js)\s*([\s\S]*?)```/);
+  if (c) return { code: c[1], explanation: text.replace(/```[\s\S]*?```/g, '').trim(), output_filename: '작업결과.xlsx' };
+  return null;
+}
+function feedback(textBody, isError){
+  if (state.lastToolId) return [{ type: 'tool_result', tool_use_id: state.lastToolId, is_error: !!isError, content: textBody }];
+  return textBody;
 }
 
 /* ---------- Sandbox execution ---------- */
@@ -569,7 +591,7 @@ async function generateAndRun(firstUserContent){
       return;
     }
     log('실행 오류: ' + String(err).split('\n')[0]);
-    state.conv.push({ role: 'user', content: [{ type: 'tool_result', tool_use_id: state.lastToolId, is_error: true, content: 'Execution failed:\n' + err + '\nFix the code and call deliver_result again with the complete code.' }] });
+    state.conv.push({ role: 'user', content: feedback('Execution failed:\n' + err + '\nFix the code and call deliver_result again with the complete code.', true) });
   }
   state.conv.pop();
   throw new Error('자동 수정 한도를 초과했습니다. 지시를 더 구체적으로 하거나 모델을 변경해 다시 실행하십시오.');
@@ -599,10 +621,10 @@ $('refineBtn').addEventListener('click', async () => {
   if (!ins) { alert('수정 지시를 입력하십시오.'); return; }
   setBusy(true);
   try {
-    await generateAndRun([
-      { type: 'tool_result', tool_use_id: state.lastToolId, content: 'Executed successfully. Output summary:\n' + resultSummary(state.lastResult) },
-      { type: 'text', text: 'Follow-up instruction: ' + ins }
-    ]);
+    const fb = 'Executed successfully. Output summary:\n' + resultSummary(state.lastResult);
+    await generateAndRun(state.lastToolId
+      ? [{ type: 'tool_result', tool_use_id: state.lastToolId, content: fb }, { type: 'text', text: 'Follow-up instruction: ' + ins }]
+      : fb + '\n\nFollow-up instruction: ' + ins);
     $('followUp').value = '';
   } catch (e) { log(e.message); }
   setBusy(false);
