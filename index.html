@@ -373,10 +373,9 @@ function rowLine(r, i){
   if (s.length > 1200) s = s.slice(0, 1200) + ' ...(row truncated)';
   return `  r${i}: ${s}`;
 }
-const SHEET_CHAR_CAP = 12000;
+const SHEET_CHAR_CAP = 8000;
 
-function buildBrief(){
-  const n = Math.max(5, Math.min(200, parseInt($('sampleRows').value, 10) || 25));
+function buildBrief(n){
   const compact = $('compactSame').checked;
   const sigs = [];
   const parts = [];
@@ -403,9 +402,17 @@ function buildBrief(){
   });
   return parts.join('\n');
 }
+const TOTAL_BRIEF_CAP = 60000;
+function buildBriefCapped(){
+  let n = Math.max(5, Math.min(200, parseInt($('sampleRows').value, 10) || 25));
+  let b = buildBrief(n);
+  while (b.length > TOTAL_BRIEF_CAP && n > 3) { n = Math.max(3, Math.floor(n / 2)); b = buildBrief(n); }
+  if (b.length > TOTAL_BRIEF_CAP) b = b.slice(0, TOTAL_BRIEF_CAP) + '\n...(sample truncated for size)';
+  return b;
+}
 function updateBriefSize(){
   if (!state.files.length) { $('briefSize').textContent = ''; return; }
-  const len = buildBrief().length;
+  const len = buildBriefCapped().length;
   $('briefSize').textContent = `전송 샘플 약 ${len.toLocaleString('ko-KR')}자 (추정 ${Math.round(len / 2.8).toLocaleString('ko-KR')} 토큰)`;
 }
 $('sampleRows').addEventListener('change', updateBriefSize);
@@ -449,6 +456,21 @@ return {
   log: ["optional notes: rows skipped, assumptions"]
 }
 Column types: "text" | "number" | "integer" | "percent" (value is a fraction: 0.053 means 5.3%) | "date" (Date object). decimals applies to number and percent. signColor: true for P&L, return, change and difference columns (positive red, negative blue, Korean convention). Number cells must hold numbers, not formatted strings. Date cells must hold Date objects. sheets may be [] when only an answer is needed.
+
+## Excel formulas (live formulas in the output file)
+When the user wants formulas (함수식, 수식, SUM, 링크, 재계산 등) or when totals/subtotals/ratios should stay live, put a FORMULA OBJECT in the cell instead of a number:
+  { f: "SUM(E{row:0}:E{row:5})", v: 123 }      // f without leading "=", v = optional computed value for preview
+The tool writes it as a real Excel formula (not text). Never write formulas as strings like "=SUM(...)" in text columns.
+Placeholders inside f are resolved when the file is written, so you never need to compute Excel row numbers yourself:
+  {r}           Excel row number of the current row
+  {r-1}, {r+2}  current row with an offset
+  {row:N}       Excel row number of data row index N (0-based index in your rows array)
+  {first}       Excel row number of the first data row; {last} of the last data row
+  {c:헤더}      column letter of the column whose header is 헤더 in the same sheet
+  {c:헤더@시트명}  column letter of a column in another output sheet; reference it as '시트명'!{c:헤더@시트명}{row:N@시트명}
+  {row:N@시트명}  Excel row of data row N in another output sheet
+Examples: { f: "{c:당기}{r}-{c:전기}{r}" }, { f: "IF({c:전기}{r}=0,\"\",{c:증감}{r}/{c:전기}{r})" }, { f: "SUM({c:당기}{row:3}:{c:당기}{row:9})" }, { f: "{c:당기}{r}-{c:당기(원본)}{r}" }.
+For hierarchical statements (재무상태표, 손익계산서, 명세부), build subtotal and total rows as SUM formulas over their child rows (or sums of child subtotals) so that editing a detail cell recalculates the parents. Keep the original values in separate columns only if the user asks for a check column. Set column type number/percent on formula columns so formatting applies. totalRow: true already writes a SUM formula row.
 
 ## Rules
 - The code must work on the full data, never only on sample rows. Never hardcode data values seen in the sample. Process every file unless told otherwise; when files share a layout, loop over them and keep a source column (e.g. file name) when merging.
@@ -557,6 +579,7 @@ function validateOut(out){
     s.columns = s.columns.map(c => typeof c === 'string' ? { header: c, type: 'text' } : c);
   }
   if (!out.sheets.length && !out.answer) return 'Neither sheets nor answer was returned.';
+  try { prepare(out); checkFormulas(out); } catch (e) { return 'Formula placeholder error: ' + e.message; }
   return null;
 }
 function resultSummary(out){
@@ -608,7 +631,7 @@ $('runBtn').addEventListener('click', async () => {
   $('log').textContent = '';
   setBusy(true);
   try {
-    const brief = buildBrief();
+    const brief = buildBriefCapped();
     log(`샘플 데이터 구성 완료 (${state.files.length}개 파일, ${brief.length.toLocaleString('ko-KR')}자)`);
     await generateAndRun(`## User instruction\n${ins}\n\n## Uploaded data (sample)\n${brief}`);
   } catch (e) { log(e.message); }
@@ -650,8 +673,11 @@ function decimalsFor(col, rows, ci){
   return 0;
 }
 function isNumCol(c){ return c.type === 'number' || c.type === 'integer' || c.type === 'percent'; }
+function isFormula(v){ return v && typeof v === 'object' && !(v instanceof Date) && typeof v.f === 'string'; }
 function coerce(v, col){
   if (v == null || v === '') return null;
+  if (isFormula(v)) return { f: v.f.replace(/^=/, ''), v: v.v == null ? null : v.v };
+  if (typeof v === 'string' && /^=[A-Za-z(+\-'{$]/.test(v.trim())) return { f: v.trim().slice(1), v: null };
   if (isNumCol(col)) { const n = U.num(v); return n == null ? (typeof v === 'string' ? v : null) : n; }
   if (col.type === 'date') { const d = U.date(v); return d || String(v); }
   if (v instanceof Date) return U.ymd(v);
@@ -664,16 +690,18 @@ function prepare(out){
     let base = name, k = 2;
     while (used.has(name.toLowerCase())) { const suf = '_' + k++; name = base.slice(0, 31 - suf.length) + suf; }
     used.add(name.toLowerCase());
+    if (!s._origName) s._origName = s.name;
     s.name = name;
     s.columns.forEach(c => { c.header = String(c.header == null ? '' : c.header); c.type = c.type || 'text'; });
     s.rows = s.rows.map(r => s.columns.map((c, ci) => coerce(r[ci], c)));
     s.columns.forEach((c, ci) => { c._dec = decimalsFor(c, s.rows, ci); });
-    if (s.totalRow) s._totals = s.columns.map((c, ci) => (c.type === 'number' || c.type === 'integer') ? s.rows.reduce((a, r) => a + (typeof r[ci] === 'number' ? r[ci] : 0), 0) : null);
+    if (s.totalRow) s._totals = s.columns.map((c, ci) => (c.type === 'number' || c.type === 'integer') ? s.rows.reduce((a, r) => a + (typeof r[ci] === 'number' ? r[ci] : (isFormula(r[ci]) && typeof r[ci].v === 'number' ? r[ci].v : 0)), 0) : null);
   });
   return out;
 }
 function fmt(v, c){
   if (v == null) return '';
+  if (isFormula(v)) return v.v != null ? fmt(v.v, c) : '=' + v.f;
   if (typeof v === 'number') {
     if (c.type === 'percent') return (v * 100).toLocaleString('ko-KR', { minimumFractionDigits: c._dec, maximumFractionDigits: c._dec }) + '%';
     if (isNumCol(c)) return v.toLocaleString('ko-KR', { minimumFractionDigits: c._dec, maximumFractionDigits: c._dec });
@@ -683,7 +711,6 @@ function fmt(v, c){
   return String(v);
 }
 function showResult(out, r){
-  prepare(out);
   state.lastResult = out;
   if (r) {
     $('explanation').textContent = r.explanation || '';
@@ -723,7 +750,9 @@ function renderPreview(s){
     s.columns.forEach((c, ci) => {
       const td = tr.insertCell(); const v = r[ci];
       td.textContent = fmt(v, c);
-      if (typeof v === 'number' && isNumCol(c)) { td.className = 'n'; if (c.signColor) td.className += v > 0 ? ' pos' : v < 0 ? ' neg' : ''; }
+      const nv = isFormula(v) ? v.v : v;
+      if (isFormula(v)) td.title = '=' + v.f;
+      if ((typeof nv === 'number' || isFormula(v)) && isNumCol(c)) { td.className = 'n'; if (c.signColor && typeof nv === 'number') td.className += nv > 0 ? ' pos' : nv < 0 ? ' neg' : ''; }
     });
   };
   s.rows.slice(0, LIMIT).forEach(r => addRow(r));
@@ -745,9 +774,28 @@ function numFmt(c){
 function textWidth(s){ let w = 0; for (const ch of String(s)) w += /[\u1100-\u11ff\u3130-\u318f\uac00-\ud7af\u4e00-\u9fff\u3000-\u303f]/.test(ch) ? 2 : 1; return w; }
 function colLetter(n){ let s = ''; while (n > 0) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); } return s; }
 
+function layoutOf(s){ const headerRow = s.title ? 3 : 1; return { headerRow, first: headerRow + 1, last: headerRow + Math.max(s.rows.length, 1) }; }
+function resolveFormula(f, s, rowIdx, out){
+  const L = layoutOf(s);
+  const sheetBy = name => out.sheets.find(x => x.name === name || x._origName === name);
+  const colOf = (sh, h) => { const i = sh.columns.findIndex(c => U.norm(c.header) === U.norm(h)); if (i < 0) throw new Error(`Unknown column "${h}" in sheet "${sh.name}"`); return colLetter(i + 1); };
+  return f
+    .replace(/\{c:([^}@]+)@([^}]+)\}/g, (m, h, sn) => { const sh = sheetBy(sn); if (!sh) throw new Error('Unknown sheet ' + sn); return colOf(sh, h); })
+    .replace(/\{c:([^}]+)\}/g, (m, h) => colOf(s, h))
+    .replace(/\{row:(\d+)@([^}]+)\}/g, (m, n, sn) => { const sh = sheetBy(sn); if (!sh) throw new Error('Unknown sheet ' + sn); return String(layoutOf(sh).first + +n); })
+    .replace(/\{row:(\d+)\}/g, (m, n) => String(L.first + +n))
+    .replace(/\{first\}/g, String(L.first)).replace(/\{last\}/g, String(L.last))
+    .replace(/\{r\s*([+-])\s*(\d+)\}/g, (m, op, n) => String(L.first + rowIdx + (op === '+' ? +n : -n)))
+    .replace(/\{r\}/g, String(L.first + rowIdx));
+}
+function checkFormulas(out){
+  for (const s of out.sheets) for (let i = 0; i < s.rows.length; i++) for (const v of s.rows[i]) if (isFormula(v)) resolveFormula(v.f, s, i, out);
+}
+
 async function buildWorkbook(out){
   const wb = new ExcelJS.Workbook();
   wb.creator = 'Excel AI Workbench'; wb.created = new Date();
+  wb.calcProperties = { fullCalcOnLoad: true };
   for (const s of out.sheets) {
     const ws = wb.addWorksheet(s.name, { views: [{ showGridLines: false }] });
     let r = 1;
@@ -766,17 +814,22 @@ async function buildWorkbook(out){
     });
     ws.getRow(r).height = 22;
     const fmts = s.columns.map(numFmt);
-    for (const row of s.rows) {
+    s.rows.forEach((row, ri) => {
       r++;
       s.columns.forEach((col, ci) => {
         const c = ws.getCell(r, ci + 1); const v = row[ci];
-        c.value = v == null ? null : v;
-        const color = (col.signColor && typeof v === 'number') ? (v > 0 ? 'FFC00000' : v < 0 ? 'FF1F4E9F' : 'FF1A1A1A') : 'FF1A1A1A';
+        let nv = v;
+        if (isFormula(v)) {
+          const fx = resolveFormula(v.f, s, ri, out);
+          c.value = typeof v.v === 'number' || typeof v.v === 'string' ? { formula: fx, result: v.v } : { formula: fx };
+          nv = v.v;
+        } else c.value = v == null ? null : v;
+        const color = (col.signColor && typeof nv === 'number') ? (nv > 0 ? 'FFC00000' : nv < 0 ? 'FF1F4E9F' : 'FF1A1A1A') : 'FF1A1A1A';
         c.font = { name: FONT, size: 10, color: { argb: color } };
         c.border = BORDERS;
-        if (typeof v === 'number' || v instanceof Date) { c.numFmt = fmts[ci]; c.alignment = { horizontal: v instanceof Date ? 'center' : 'right' }; }
+        if (typeof nv === 'number' || nv instanceof Date || (isFormula(v) && isNumCol(col))) { c.numFmt = fmts[ci]; c.alignment = { horizontal: nv instanceof Date ? 'center' : 'right' }; }
       });
-    }
+    });
     const lastData = r;
     if (s._totals) {
       r++;
