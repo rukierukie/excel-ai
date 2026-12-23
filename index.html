@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Excel AI Workbench</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Nanum+Gothic:wght@400;700;800&family=Nanum+Gothic+Coding&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Nanum+Gothic:wght@400;700;800&family=Nanum+Gothic+Coding&family=M+PLUS+Rounded+1c:wght@800&display=swap" rel="stylesheet">
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
 <style>
@@ -55,7 +55,10 @@ details{margin-top:12px}
 summary{cursor:pointer;font-size:12px;font-weight:700;color:var(--sub)}
 footer{max-width:1180px;margin:0 auto;padding:0 24px 30px;color:var(--sub);font-size:11px;line-height:1.7}
 .progress{margin-top:8px;padding:8px 12px;background:#3a3a3a;color:#fff;font-size:12px;font-weight:700;font-variant-numeric:tabular-nums}
-.egg{max-width:1180px;margin:0 auto 14px;padding:0 24px;text-align:center;font-size:15px;font-weight:800;color:#3a3a3a;letter-spacing:.06em;font-family:'Nanum Gothic','Hiragino Sans','Yu Gothic','Meiryo',sans-serif}
+.egg-wrap{max-width:1180px;margin:0 auto 16px;padding:0 24px;text-align:center}
+.egg{display:inline-block;padding:8px 22px;border-radius:999px;background:#fff0f5;border:2px dashed #f4a6c0;color:#e05a8a;font-family:'M PLUS Rounded 1c','Hiragino Maru Gothic ProN','Nanum Gothic',sans-serif;font-size:16px;font-weight:800;letter-spacing:.04em;cursor:default;transition:transform .2s}
+.egg:hover{animation:egg-bounce .6s ease infinite}
+@keyframes egg-bounce{0%,100%{transform:translateY(0) rotate(0)}25%{transform:translateY(-4px) rotate(-2deg)}75%{transform:translateY(-4px) rotate(2deg)}}
 .hidden{display:none!important}
 .spacer{flex:1}
 </style>
@@ -149,7 +152,7 @@ footer{max-width:1180px;margin:0 auto;padding:0 24px 30px;color:var(--sub);font-
 </section>
 </main>
 
-<div class="egg" lang="ja">日本最高!! 世界最高!!! ^^</div>
+<div class="egg-wrap"><span class="egg" lang="ja" title="ひみつ">にっぽんサイコ〜っ!! せかいサイコ〜っ!!! ^^</span></div>
 
 <footer>
 데이터 처리 방식: 업로드한 파일은 서버로 전송되지 않고 이 브라우저 안에서만 읽힙니다. Claude API에는 작업 지시와 각 시트의 구조 및 상위 샘플 행만 전송되며, Claude가 작성한 처리 코드가 브라우저 내부의 격리된 작업 영역에서 전체 데이터에 대해 실행됩니다. API 사용료는 입력한 API 키의 계정에 종량 과금됩니다.
